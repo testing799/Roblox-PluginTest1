@@ -1,0 +1,82 @@
+-- BAAS: BlueAppAnticheatSecure (Core System)
+local BAAS = {}
+local DataStoreService = game:GetService("DataStoreService")
+local HttpService = game:GetService("HttpService")
+local BanStore = DataStoreService:GetDataStore("BAAS_Bans_v1")
+
+function BAAS.Init(config)
+    print("🛡️ BAAS: Inicializace systému...")
+    
+    local WebhookURL = config.WebhookURL
+    local AdminGroup = config.AdminGroup
+    local Prefix = config.Prefix
+
+    -- Funkce pro odesílání na Discord
+    local function sendToDiscord(title, fields)
+        if WebhookURL == "" then return end
+        local data = {
+            ["embeds"] = {{
+                ["title"] = "🛡️ " .. title,
+                ["color"] = 3447003, -- Modrá barva BAAS
+                ["fields"] = fields,
+                ["footer"] = {["text"] = "BAAS v1.0 | BlueApp Protection"}
+            }}
+        }
+        pcall(function()
+            HttpService:PostAsync(WebhookURL, HttpService:JSONEncode(data))
+        end)
+    end
+
+    -- Kontrola banu při příchodu
+    game.Players.PlayerAdded:Connect(function(player)
+        local success, banData = pcall(function()
+            return BanStore:GetAsync(player.UserId)
+        end)
+
+        if success and banData then
+            player:Kick("\n🛡️ BAAS: Jsi zabanován!\nAdmin: " .. banData.Admin .. "\nDůvod: " .. banData.Reason)
+            return
+        end
+
+        -- Základní Server-Side Anti-Speed & Teleport
+        player.CharacterAdded:Connect(function(char)
+            local root = char:WaitForChild("HumanoidRootPart")
+            local lastPos = root.Position
+            
+            task.spawn(function()
+                while char.Parent do
+                    task.wait(1)
+                    local currentPos = root.Position
+                    local dist = (currentPos - lastPos).Magnitude
+                    
+                    if dist > 45 then -- Detekce teleportu/speedu
+                        sendToDiscord("Automatická detekce", {
+                            {["name"] = "Hráč", ["value"] = player.Name, ["inline"] = true},
+                            {["name"] = "Typ", ["value"] = "Teleport/Speed", ["inline"] = true}
+                        })
+                        player:Kick("🛡️ BAAS: Neobvyklý pohyb postavy.")
+                    end
+                    lastPos = currentPos
+                end
+            end)
+        end)
+    end)
+
+    -- Funkce pro manuální ban (volatelná z admin menu)
+    _G.BAAS_Ban = function(admin, targetId, reason)
+        BanStore:SetAsync(targetId, {
+            Admin = admin.Name,
+            Reason = reason
+        })
+        local targetPlayer = game.Players:GetPlayerByUserId(targetId)
+        if targetPlayer then targetPlayer:Kick("🛡️ BAAS: Zabanován adminem.") end
+        
+        sendToDiscord("Manuální BAN", {
+            {["name"] = "Admin", ["value"] = admin.Name, ["inline"] = true},
+            {["name"] = "Hříšník (ID)", ["value"] = tostring(targetId), ["inline"] = true},
+            {["name"] = "Důvod", ["value"] = reason, ["inline"] = false}
+        })
+    end
+end
+
+return BAAS
